@@ -32,3 +32,18 @@ class AuthResponse(BaseModel):
     token_type: str = "bearer"
     expires_in: int = 86400
     user: UserResponse
+
+class OTPPendingResponse(BaseModel):
+    status: str = "otp_sent"
+    message: str
+    email: EmailStr
+    cooldown_seconds: int = 45
+
+
+class VerifyOTPRequest(BaseModel):
+    email: EmailStr
+    otp: str = Field(..., min_length=6, max_length=6, pattern=r"^\d{6}$")
+
+
+class ResendOTPRequest(BaseModel):
+    email: EmailStr    
