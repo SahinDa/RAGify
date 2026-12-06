@@ -104,6 +104,7 @@
     </footer>
 
     <!-- Auth Modal -->
+    <!-- Auth Modal -->
     <div class="modal-overlay" id="authModal" onclick="handleOverlayClick(event)">
         <div class="auth-card">
             <div class="auth-header">
@@ -113,7 +114,9 @@
 
             <div id="authError" class="auth-error"></div>
 
-            <form onsubmit="submitAuth(event)" style="display: flex; flex-direction: column; gap: 12px;">
+            <!-- Step 1: Sign In / Sign Up Credentials Form -->
+            <form id="authCredentialsForm" onsubmit="submitAuth(event)"
+                style="display: flex; flex-direction: column; gap: 12px;">
                 <div id="signupNameFields" style="display: none; gap: 10px;">
                     <div class="auth-field" style="flex: 1;">
                         <label for="authFirstName">First Name</label>
@@ -149,7 +152,34 @@
                     In</button>
             </form>
 
-            <div style="text-align: center; margin-top: 6px;">
+            <!-- Step 2: 6-Digit Email OTP Verification Form -->
+            <form id="otpVerificationForm" onsubmit="submitOtpVerification(event)"
+                style="display: none; flex-direction: column; gap: 12px;">
+                <p class="otp-hint">
+                    Enter the 6-digit verification code sent to <strong id="otpTargetEmail"></strong>.
+                </p>
+
+                <div class="auth-field">
+                    <label for="authOtpInput">Verification Code</label>
+                    <input type="text" id="authOtpInput" class="auth-input otp-code-input" inputmode="numeric"
+                        pattern="\d{6}" maxlength="6" placeholder="000000" autocomplete="one-time-code" required>
+                </div>
+
+                <button type="submit" class="btn-send" id="otpVerifyBtn" style="margin-top: 4px; width: 100%;">
+                    Verify &amp; Continue
+                </button>
+
+                <div class="otp-footer-actions">
+                    <button type="button" class="btn-link-muted" id="resendOtpBtn" onclick="handleResendOtp()" disabled>
+                        Resend code in 45s
+                    </button>
+                    <button type="button" class="btn-link-muted" onclick="backToAuthForm()">
+                        Change email
+                    </button>
+                </div>
+            </form>
+
+            <div id="authToggleContainer" style="text-align: center; margin-top: 6px;">
                 <a href="javascript:void(0)" class="auth-toggle-link" id="authToggleText"
                     onclick="toggleAuthMode()">Don't have an account? Sign Up</a>
             </div>
