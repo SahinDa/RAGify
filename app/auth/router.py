@@ -2,44 +2,38 @@ import os
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
+from datetime import datetime, timezone 
 
 from app.db.database import get_db
-from app.db.models import User, UserRole
-from app.auth.schemas import UserSignUp, UserLogin, UserResponse, AuthResponse
-from app.auth.security import hash_password, verify_password, create_access_token
+from app.db.models import User, UserRole, EmailOTP
+from app.auth.schemas import (
+    UserSignUp,
+    UserLogin,
+    UserResponse,
+    AuthResponse,
+    OTPPendingResponse,
+    VerifyOTPRequest,
+    ResendOTPRequest,
+)
+from app.auth.security import (
+    RESEND_COOLDOWN_SECONDS,
+    MAX_OTP_ATTEMPTS,
+    hash_password,
+    verify_password,
+    verify_otp_hash,
+    build_auth_response,
+    issue_and_send_otp,
+)
 from app.auth.deps import get_current_user, get_current_user_or_guest, DemoUser
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
-COOKIE_MAX_AGE = 24 * 60 * 60
-IS_PRODUCTION = os.getenv("ENVIRONMENT", "development").lower() == "production"
 
 
-def set_auth_cookie(response: Response, token: str) -> None:
-    """Helper to set consistent session cookies."""
-    response.set_cookie(
-        key="ragify_token",
-        value=token,
-        max_age=COOKIE_MAX_AGE,
-        expires=COOKIE_MAX_AGE,
-        httponly=False,
-        samesite="lax",
-        secure=IS_PRODUCTION,
-        path="/",
-    )
-
-
-@router.post("/signup", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/signup", response_model=OTPPendingResponse, status_code=status.HTTP_200_OK)
 def signup(data: UserSignUp, response: Response, db: Session = Depends(get_db)):
     """Register a new user account."""
     normalized_email = data.email.lower().strip()
-    existing_user = db.query(User).filter(User.email == normalized_email).first()
-    if existing_user:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Account with this email already exists",
-        )
-
     first_name = data.first_name.strip()
     if not first_name:
         raise HTTPException(
@@ -48,37 +42,113 @@ def signup(data: UserSignUp, response: Response, db: Session = Depends(get_db)):
         )
 
     last_name = data.last_name.strip() if data.last_name and data.last_name.strip() else None
-
-    new_user = User(
+    existing_user = db.query(User).filter(User.email == normalized_email).first()
+    if existing_user:
+        if existing_user.is_verified:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Account already exists. Please log in.",
+            )
+        existing_user.first_name = first_name
+        existing_user.last_name = last_name
+        existing_user.hashed_password = hash_password(data.password)
+        db.commit()    
+    else:
+        new_user = User(
+            email=normalized_email,
+            hashed_password=hash_password(data.password),
+            first_name=first_name,
+            last_name=last_name,
+            role=UserRole.USER,
+            is_verified=False,
+        )
+        db.add(new_user)
+        db.commit()
+    issue_and_send_otp(db, normalized_email, first_name=first_name, enforce_cooldown=True)
+    
+    return OTPPendingResponse(
+        status="otp_sent",
+        message="Verification code sent to your email.",
         email=normalized_email,
-        hashed_password=hash_password(data.password),
-        first_name=first_name,
-        last_name=last_name,
-        role=UserRole.USER,
-    )
+        cooldown_seconds=RESEND_COOLDOWN_SECONDS,
+    )    
+    
+@router.post("/verify-otp", response_model=AuthResponse)
+def verify_otp(payload: VerifyOTPRequest, response: Response, db: Session = Depends(get_db)):
+    """Verify 6-digit email OTP, activate account, and issue JWT session."""
+    normalized_email = payload.email.lower().strip()
+    user = db.query(User).filter(User.email == normalized_email).first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found.")
 
-    db.add(new_user)
+    if user.is_verified:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Email is already verified. Please log in.",
+        )
+
+    otp_record = db.query(EmailOTP).filter(EmailOTP.email == normalized_email).first()
+    if not otp_record:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No active OTP found. Please request a new code.",
+        )
+
+    if otp_record.attempts >= MAX_OTP_ATTEMPTS:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many failed attempts. Please request a new OTP.",
+        )
+
+    now = datetime.now(timezone.utc)
+    expires_at = otp_record.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+
+    if now > expires_at:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="OTP has expired. Please request a new code.",
+        )
+
+    if not verify_otp_hash(normalized_email, payload.otp, otp_record.otp_hash):
+        otp_record.attempts += 1
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid OTP code.",
+        )
+
+    user.is_verified = True
+    db.delete(otp_record)
     db.commit()
-    db.refresh(new_user)
+    db.refresh(user)
 
-    token = create_access_token(
-        data={"sub": str(new_user.id), "role": int(new_user.role), "email": new_user.email}
-    )
-    set_auth_cookie(response, token)
+    return build_auth_response(user, response)
 
-    return AuthResponse(
-        access_token=token,
-        token_type="bearer",
-        expires_in=COOKIE_MAX_AGE,
-        user=UserResponse(
-            id=str(new_user.id),
-            email=new_user.email,
-            first_name=new_user.first_name,
-            last_name=new_user.last_name,
-            role=int(new_user.role),
-            created_at=new_user.created_at,
-        ),
-    )
+
+@router.post("/resend-otp", response_model=OTPPendingResponse)
+def resend_otp(payload: ResendOTPRequest, db: Session = Depends(get_db)):
+    """Generate and send a fresh OTP after the 45-second cooldown."""
+    normalized_email = payload.email.lower().strip()
+    user = db.query(User).filter(User.email == normalized_email).first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found.")
+
+    if user.is_verified:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Account is already verified. Please log in.",
+        )
+
+    issue_and_send_otp(db, normalized_email, first_name=user.first_name, enforce_cooldown=True)
+
+    return OTPPendingResponse(
+        status="otp_sent",
+        message="A new verification code has been sent.",
+        email=normalized_email,
+        cooldown_seconds=RESEND_COOLDOWN_SECONDS,
+    )    
 
 
 @router.post("/login", response_model=AuthResponse)
@@ -93,24 +163,17 @@ def login(credentials: UserLogin, response: Response, db: Session = Depends(get_
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    token = create_access_token(
-        data={"sub": str(user.id), "role": int(user.role), "email": user.email}
-    )
-    set_auth_cookie(response, token)
+    if not user.is_verified:
+        try:
+            issue_and_send_otp(db, normalized_email, first_name=user.first_name, enforce_cooldown=True)
+        except HTTPException:
+            pass
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Email not verified. Please verify the OTP sent to your email.",
+        )
 
-    return AuthResponse(
-        access_token=token,
-        token_type="bearer",
-        expires_in=COOKIE_MAX_AGE,
-        user=UserResponse(
-            id=str(user.id),
-            email=user.email,
-            first_name=user.first_name,
-            last_name=user.last_name,
-            role=int(user.role),
-            created_at=user.created_at,
-        ),
-    )
+    return build_auth_response(user, response)
 
 
 @router.post("/logout", status_code=status.HTTP_200_OK)
