@@ -890,3 +890,14 @@ textarea.input-box::placeholder {
     cursor: not-allowed;
     opacity: 0.7;
 }
+
+/* --- Forgot Password & Status Feedback --- */
+.auth-forgot-row {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: -6px;
+}
+
+.auth-error.success {
+    color: #10b981;
+}
