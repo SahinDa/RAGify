@@ -18,6 +18,8 @@ from app.auth.schemas import (
     OTPPendingResponse,
     VerifyOTPRequest,
     ResendOTPRequest,
+    ForgotPasswordRequest,
+    ResetPasswordRequest,
 )
 from app.auth.deps import get_current_user, get_optional_user,resolve_ownership, require_admin
 from app.auth.email_service import send_otp_email
@@ -47,4 +49,6 @@ __all__ = [
     "get_optional_user",
     "require_admin",
     "resolve_ownership",
+    "ForgotPasswordRequest",
+    "ResetPasswordRequest",
 ]
