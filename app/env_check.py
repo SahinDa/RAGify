@@ -6,9 +6,9 @@ load_dotenv()
 logger = logging.getLogger(__name__)
 
 BASE_REQUIRED_VARS = [
-    "CHROMA_API_KEY",
-    "CHROMA_TENANT",
-    "CHROMA_DATABASE",
+   # "CHROMA_API_KEY",
+   # "CHROMA_TENANT",
+   # "CHROMA_DATABASE",
     "DATABASE_URL",
 ]
 
