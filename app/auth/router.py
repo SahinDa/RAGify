@@ -7,6 +7,8 @@ from datetime import datetime, timezone
 from app.db.database import get_db
 from app.db.models import User, UserRole, EmailOTP
 from app.auth.schemas import (
+    ForgotPasswordRequest,
+    ResetPasswordRequest,
     UserSignUp,
     UserLogin,
     UserResponse,
@@ -150,6 +152,79 @@ def resend_otp(payload: ResendOTPRequest, db: Session = Depends(get_db)):
         cooldown_seconds=RESEND_COOLDOWN_SECONDS,
     )    
 
+@router.post("/forgot-password", response_model=OTPPendingResponse)
+def forgot_password(payload: ForgotPasswordRequest, db: Session = Depends(get_db)):
+    """Send a password reset OTP if a verified account exists for the email."""
+    normalized_email = payload.email.lower().strip()
+    user = db.query(User).filter(User.email == normalized_email).first()
+
+    if user and user.is_verified:
+        issue_and_send_otp(
+            db,
+            normalized_email,
+            first_name=user.first_name,
+            enforce_cooldown=True,
+            purpose="password_reset",
+        )
+
+    return OTPPendingResponse(
+        status="otp_sent",
+        message="If an account exists for this email, a reset code has been sent.",
+        email=normalized_email,
+        cooldown_seconds=RESEND_COOLDOWN_SECONDS,
+    )
+
+
+@router.post("/reset-password", status_code=status.HTTP_200_OK)
+def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db)):
+    """Verify password reset OTP and update the user's password."""
+    normalized_email = payload.email.lower().strip()
+    user = db.query(User).filter(User.email == normalized_email).first()
+    if not user or not user.is_verified:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired reset request.",
+        )
+
+    otp_record = db.query(EmailOTP).filter(EmailOTP.email == normalized_email).first()
+    if not otp_record:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No active reset code found. Please request a new code.",
+        )
+
+    if otp_record.attempts >= MAX_OTP_ATTEMPTS:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many failed attempts. Please request a new code.",
+        )
+
+    now = datetime.now(timezone.utc)
+    expires_at = otp_record.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+
+    if now > expires_at:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Reset code has expired. Please request a new code.",
+        )
+
+    if not verify_otp_hash(
+        normalized_email, payload.otp, otp_record.otp_hash, purpose="password_reset"
+    ):
+        otp_record.attempts += 1
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid reset code.",
+        )
+
+    user.hashed_password = hash_password(payload.new_password)
+    db.delete(otp_record)
+    db.commit()
+
+    return {"status": "success", "message": "Password updated. Please sign in with your new password."}
 
 @router.post("/login", response_model=AuthResponse)
 def login(credentials: UserLogin, response: Response, db: Session = Depends(get_db)):
