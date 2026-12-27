@@ -3,6 +3,7 @@ let currentUser = null;
 let isDemoMode = true;
 
 let pendingOtpEmail = "";
+let pendingResetEmail = "";
 let otpCooldownSeconds = 0;
 let otpTimerInterval = null;
 
@@ -18,6 +19,13 @@ function extractApiError(data, fallback = "Authentication failed.") {
     return data.detail[0].msg || JSON.stringify(data.detail[0]);
   }
   return fallback;
+}
+
+function setAuthMessage(message = "", isSuccess = false) {
+  const errorEl = document.getElementById("authError");
+  if (!errorEl) return;
+  errorEl.textContent = message;
+  errorEl.classList.toggle("success", isSuccess);
 }
 
 function stopOtpTimer() {
@@ -43,35 +51,50 @@ function startOtpCooldown(seconds = 45) {
 }
 
 function updateResendButtonUI() {
-  const resendBtn = document.getElementById("resendOtpBtn");
-  if (!resendBtn) return;
+  const buttons = [
+    document.getElementById("resendOtpBtn"),
+    document.getElementById("resendResetOtpBtn"),
+  ];
 
-  if (otpCooldownSeconds > 0) {
-    resendBtn.disabled = true;
-    resendBtn.textContent = `Resend code in ${otpCooldownSeconds}s`;
-  } else {
-    resendBtn.disabled = false;
-    resendBtn.textContent = "Resend code";
-  }
+  buttons.forEach((btn) => {
+    if (!btn) return;
+    if (otpCooldownSeconds > 0) {
+      btn.disabled = true;
+      btn.textContent = `Resend code in ${otpCooldownSeconds}s`;
+    } else {
+      btn.disabled = false;
+      btn.textContent = "Resend code";
+    }
+  });
+}
+
+function hideAllAuthForms() {
+  [
+    "authCredentialsForm",
+    "otpVerificationForm",
+    "forgotPasswordForm",
+    "resetPasswordForm",
+  ].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = "none";
+  });
 }
 
 function showOtpVerificationStep(email, cooldown = 45, infoMessage = "") {
   pendingOtpEmail = email;
+  hideAllAuthForms();
 
   const modalTitle = document.getElementById("authModalTitle");
-  const credForm = document.getElementById("authCredentialsForm");
   const otpForm = document.getElementById("otpVerificationForm");
   const toggleContainer = document.getElementById("authToggleContainer");
   const targetEmailEl = document.getElementById("otpTargetEmail");
   const otpInput = document.getElementById("authOtpInput");
-  const errorEl = document.getElementById("authError");
 
   if (modalTitle) modalTitle.textContent = "Verify Your Email";
-  if (credForm) credForm.style.display = "none";
   if (otpForm) otpForm.style.display = "flex";
   if (toggleContainer) toggleContainer.style.display = "none";
   if (targetEmailEl) targetEmailEl.textContent = email;
-  if (errorEl) errorEl.textContent = infoMessage;
+  setAuthMessage(infoMessage, false);
 
   if (otpInput) {
     otpInput.value = "";
@@ -81,22 +104,83 @@ function showOtpVerificationStep(email, cooldown = 45, infoMessage = "") {
   startOtpCooldown(cooldown);
 }
 
-function backToAuthForm() {
+function showForgotPasswordRequestStep() {
+  stopOtpTimer();
+  hideAllAuthForms();
+
+  const modalTitle = document.getElementById("authModalTitle");
+  const forgotForm = document.getElementById("forgotPasswordForm");
+  const toggleContainer = document.getElementById("authToggleContainer");
+  const emailInput = document.getElementById("authEmail");
+  const forgotEmailInput = document.getElementById("forgotEmailInput");
+
+  if (modalTitle) modalTitle.textContent = "Reset Password";
+  if (forgotForm) forgotForm.style.display = "flex";
+  if (toggleContainer) toggleContainer.style.display = "none";
+  setAuthMessage("");
+
+  if (forgotEmailInput) {
+    if (emailInput && emailInput.value.trim()) {
+      forgotEmailInput.value = emailInput.value.trim();
+    }
+    forgotEmailInput.focus();
+  }
+}
+
+function showResetPasswordStep(email, cooldown = 45, infoMessage = "") {
+  pendingResetEmail = email;
+  hideAllAuthForms();
+
+  const modalTitle = document.getElementById("authModalTitle");
+  const resetForm = document.getElementById("resetPasswordForm");
+  const toggleContainer = document.getElementById("authToggleContainer");
+  const targetEmailEl = document.getElementById("resetTargetEmail");
+  const otpInput = document.getElementById("resetOtpInput");
+  const newPassInput = document.getElementById("resetNewPassword");
+  const confirmPassInput = document.getElementById("resetConfirmPassword");
+
+  if (modalTitle) modalTitle.textContent = "Set New Password";
+  if (resetForm) resetForm.style.display = "flex";
+  if (toggleContainer) toggleContainer.style.display = "none";
+  if (targetEmailEl) targetEmailEl.textContent = email;
+  setAuthMessage(infoMessage, Boolean(infoMessage));
+
+  if (newPassInput) newPassInput.value = "";
+  if (confirmPassInput) confirmPassInput.value = "";
+  if (otpInput) {
+    otpInput.value = "";
+    otpInput.focus();
+  }
+
+  startOtpCooldown(cooldown);
+}
+
+function backToAuthForm(
+  infoMessage = "",
+  isSuccess = false,
+  prefillEmail = "",
+) {
   stopOtpTimer();
   pendingOtpEmail = "";
+  pendingResetEmail = "";
+  hideAllAuthForms();
 
   const modalTitle = document.getElementById("authModalTitle");
   const credForm = document.getElementById("authCredentialsForm");
-  const otpForm = document.getElementById("otpVerificationForm");
   const toggleContainer = document.getElementById("authToggleContainer");
-  const errorEl = document.getElementById("authError");
+  const forgotRow = document.getElementById("forgotPasswordRow");
+  const emailInput = document.getElementById("authEmail");
 
-  if (errorEl) errorEl.textContent = "";
-  if (otpForm) otpForm.style.display = "none";
+  setAuthMessage(infoMessage, isSuccess);
   if (credForm) credForm.style.display = "flex";
   if (toggleContainer) toggleContainer.style.display = "block";
-  if (modalTitle)
+  if (forgotRow) forgotRow.style.display = isLoginMode ? "flex" : "none";
+  if (modalTitle) {
     modalTitle.textContent = isLoginMode ? "Sign In" : "Create Account";
+  }
+  if (prefillEmail && emailInput) {
+    emailInput.value = prefillEmail;
+  }
 }
 
 function openAuthModal() {
@@ -140,9 +224,9 @@ function toggleAuthMode() {
   const toggleText = document.getElementById("authToggleText");
   const nameFields = document.getElementById("signupNameFields");
   const confirmPassField = document.getElementById("confirmPasswordField");
-  const errorEl = document.getElementById("authError");
+  const forgotRow = document.getElementById("forgotPasswordRow");
 
-  if (errorEl) errorEl.textContent = "";
+  setAuthMessage("");
 
   if (isLoginMode) {
     if (modalTitle) modalTitle.textContent = "Sign In";
@@ -150,12 +234,14 @@ function toggleAuthMode() {
     if (toggleText) toggleText.textContent = "Don't have an account? Sign Up";
     if (nameFields) nameFields.style.display = "none";
     if (confirmPassField) confirmPassField.style.display = "none";
+    if (forgotRow) forgotRow.style.display = "flex";
   } else {
     if (modalTitle) modalTitle.textContent = "Create Account";
     if (submitBtn) submitBtn.textContent = "Sign Up";
     if (toggleText) toggleText.textContent = "Already have an account? Sign In";
     if (nameFields) nameFields.style.display = "flex";
     if (confirmPassField) confirmPassField.style.display = "flex";
+    if (forgotRow) forgotRow.style.display = "none";
   }
 }
 
@@ -171,16 +257,15 @@ async function submitAuth(e) {
 
   const emailEl = document.getElementById("authEmail");
   const passEl = document.getElementById("authPassword");
-  const errorEl = document.getElementById("authError");
   const btn = document.getElementById("authSubmitBtn");
 
   const email = emailEl ? emailEl.value.trim() : "";
   const password = passEl ? passEl.value : "";
 
-  if (errorEl) errorEl.textContent = "";
+  setAuthMessage("");
 
   if (!email || !password) {
-    if (errorEl) errorEl.textContent = "Please fill in all required fields.";
+    setAuthMessage("Please fill in all required fields.");
     return;
   }
 
@@ -196,12 +281,12 @@ async function submitAuth(e) {
     const confirmPassword = confirmPassEl ? confirmPassEl.value : "";
 
     if (!firstName) {
-      if (errorEl) errorEl.textContent = "Please enter your first name.";
+      setAuthMessage("Please enter your first name.");
       return;
     }
 
     if (password !== confirmPassword) {
-      if (errorEl) errorEl.textContent = "Passwords do not match.";
+      setAuthMessage("Passwords do not match.");
       return;
     }
 
@@ -254,7 +339,7 @@ async function submitAuth(e) {
     const confirmPassEl = document.getElementById("authConfirmPassword");
     if (confirmPassEl) confirmPassEl.value = "";
   } catch (err) {
-    if (errorEl) errorEl.textContent = err.message;
+    setAuthMessage(err.message);
   } finally {
     btn.disabled = false;
     btn.textContent = isLoginMode ? "Sign In" : "Sign Up";
@@ -265,14 +350,13 @@ async function submitOtpVerification(e) {
   if (e && e.preventDefault) e.preventDefault();
 
   const otpInput = document.getElementById("authOtpInput");
-  const errorEl = document.getElementById("authError");
   const verifyBtn = document.getElementById("otpVerifyBtn");
 
   const otp = otpInput ? otpInput.value.trim() : "";
-  if (errorEl) errorEl.textContent = "";
+  setAuthMessage("");
 
   if (!/^\d{6}$/.test(otp)) {
-    if (errorEl) errorEl.textContent = "Please enter a valid 6-digit code.";
+    setAuthMessage("Please enter a valid 6-digit code.");
     return;
   }
 
@@ -313,7 +397,7 @@ async function submitOtpVerification(e) {
     if (passEl) passEl.value = "";
     if (confirmPassEl) confirmPassEl.value = "";
   } catch (err) {
-    if (errorEl) errorEl.textContent = err.message;
+    setAuthMessage(err.message);
   } finally {
     verifyBtn.disabled = false;
     verifyBtn.textContent = "Verify & Continue";
@@ -324,10 +408,9 @@ async function handleResendOtp() {
   if (otpCooldownSeconds > 0 || !pendingOtpEmail) return;
 
   const resendBtn = document.getElementById("resendOtpBtn");
-  const errorEl = document.getElementById("authError");
   const otpInput = document.getElementById("authOtpInput");
 
-  if (errorEl) errorEl.textContent = "";
+  setAuthMessage("");
   if (resendBtn) {
     resendBtn.disabled = true;
     resendBtn.textContent = "Sending...";
@@ -354,7 +437,167 @@ async function handleResendOtp() {
     }
     startOtpCooldown(data.cooldown_seconds || 45);
   } catch (err) {
-    if (errorEl) errorEl.textContent = err.message;
+    setAuthMessage(err.message);
+    updateResendButtonUI();
+  }
+}
+
+async function submitForgotPassword(e) {
+  if (e && e.preventDefault) e.preventDefault();
+
+  const emailEl = document.getElementById("forgotEmailInput");
+  const btn = document.getElementById("forgotSubmitBtn");
+  const email = emailEl ? emailEl.value.trim().toLowerCase() : "";
+
+  setAuthMessage("");
+  if (!email) {
+    setAuthMessage("Please enter your email address.");
+    return;
+  }
+
+  btn.disabled = true;
+  btn.textContent = "Sending...";
+
+  try {
+    const res = await fetch("/auth/forgot-password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ email }),
+    });
+    const data = await res.json();
+
+    if (!res.ok) {
+      throw new Error(extractApiError(data, "Could not send reset code."));
+    }
+
+    showResetPasswordStep(
+      data.email || email,
+      data.cooldown_seconds || 45,
+      data.message ||
+        "If an account exists for this email, a reset code has been sent.",
+    );
+  } catch (err) {
+    setAuthMessage(err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Send Reset Code";
+  }
+}
+
+async function submitResetPassword(e) {
+  if (e && e.preventDefault) e.preventDefault();
+
+  const otpInput = document.getElementById("resetOtpInput");
+  const newPassInput = document.getElementById("resetNewPassword");
+  const confirmPassInput = document.getElementById("resetConfirmPassword");
+  const btn = document.getElementById("resetSubmitBtn");
+
+  const otp = otpInput ? otpInput.value.trim() : "";
+  const newPassword = newPassInput ? newPassInput.value : "";
+  const confirmPassword = confirmPassInput ? confirmPassInput.value : "";
+
+  setAuthMessage("");
+
+  if (!/^\d{6}$/.test(otp)) {
+    setAuthMessage("Please enter a valid 6-digit reset code.");
+    return;
+  }
+
+  if (newPassword.length < 6) {
+    setAuthMessage("Password must be at least 6 characters.");
+    return;
+  }
+
+  if (newPassword !== confirmPassword) {
+    setAuthMessage("Passwords do not match.");
+    return;
+  }
+
+  btn.disabled = true;
+  btn.textContent = "Updating...";
+
+  try {
+    const res = await fetch("/auth/reset-password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({
+        email: pendingResetEmail,
+        otp,
+        new_password: newPassword,
+      }),
+    });
+    const data = await res.json();
+
+    if (!res.ok) {
+      if (otpCooldownSeconds === 0) {
+        startOtpCooldown(45);
+      }
+      if (otpInput) {
+        otpInput.value = "";
+        otpInput.focus();
+      }
+      throw new Error(extractApiError(data, "Invalid reset code."));
+    }
+
+    const emailToPrefill = pendingResetEmail;
+    isLoginMode = true;
+    const passEl = document.getElementById("authPassword");
+    if (passEl) passEl.value = "";
+
+    backToAuthForm(
+      data.message ||
+        "Password updated. Please sign in with your new password.",
+      true,
+      emailToPrefill,
+    );
+
+    if (passEl) passEl.focus();
+  } catch (err) {
+    setAuthMessage(err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Reset Password";
+  }
+}
+
+async function handleResendResetOtp() {
+  if (otpCooldownSeconds > 0 || !pendingResetEmail) return;
+
+  const resendBtn = document.getElementById("resendResetOtpBtn");
+  const otpInput = document.getElementById("resetOtpInput");
+
+  setAuthMessage("");
+  if (resendBtn) {
+    resendBtn.disabled = true;
+    resendBtn.textContent = "Sending...";
+  }
+
+  try {
+    const res = await fetch("/auth/forgot-password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ email: pendingResetEmail }),
+    });
+    const data = await res.json();
+
+    if (!res.ok) {
+      throw new Error(extractApiError(data, "Could not resend reset code."));
+    }
+
+    if (otpInput) {
+      otpInput.value = "";
+      otpInput.focus();
+    }
+    startOtpCooldown(data.cooldown_seconds || 45);
+    setAuthMessage(
+      "A new reset code has been sent if the account exists.",
+      true,
+    );
+  } catch (err) {
+    setAuthMessage(err.message);
     updateResendButtonUI();
   }
 }
