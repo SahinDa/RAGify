@@ -10,7 +10,7 @@ from fastapi import HTTPException, Response, status
 from sqlalchemy.orm import Session
 from app.db.models import User, EmailOTP
 from app.auth.schemas import UserResponse, AuthResponse
-from app.auth.email_service import send_otp_email
+from app.auth.email_service import send_otp_email, send_password_reset_otp_email
 
 SECRET_KEY = os.getenv("JWT_SECRET_KEY", "your-fallback-secret-key-change-in-prod")
 ALGORITHM = "HS256"
@@ -39,15 +39,15 @@ def generate_otp() -> str:
     return f"{secrets.randbelow(1_000_000):06d}"
 
 
-def hash_otp(email: str, otp: str) -> str:
-    """Compute SHA-256 hex digest bound to the normalized email address."""
-    normalized = f"{email.lower().strip()}:{otp.strip()}".encode("utf-8")
+def hash_otp(email: str, otp: str, purpose: str = "signup") -> str:
+    """Compute SHA-256 hex digest bound to the normalized email and OTP purpose."""
+    normalized = f"{purpose}:{email.lower().strip()}:{otp.strip()}".encode("utf-8")
     return hashlib.sha256(normalized).hexdigest()
 
 
-def verify_otp_hash(email: str, plain_otp: str, stored_hash: str) -> bool:
+def verify_otp_hash(email: str, plain_otp: str, stored_hash: str, purpose: str = "signup") -> bool:
     """Constant-time verification of a 6-digit OTP against its stored SHA-256 hash."""
-    expected_hash = hash_otp(email, plain_otp)
+    expected_hash = hash_otp(email, plain_otp, purpose=purpose)
     return hmac.compare_digest(expected_hash, stored_hash)
 
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
@@ -109,6 +109,7 @@ def issue_and_send_otp(
     email: str,
     first_name: str | None = None,
     enforce_cooldown: bool = True,
+    purpose: str = "signup",
 ) -> None:
     """Enforce 45s cooldown, upsert single-active hashed OTP, and send via Brevo."""
     now = datetime.now(timezone.utc)
@@ -127,7 +128,7 @@ def issue_and_send_otp(
             )
 
     otp = generate_otp()
-    otp_hash = hash_otp(email, otp)
+    otp_hash = hash_otp(email, otp, purpose=purpose)
     expires_at = now + timedelta(minutes=OTP_TTL_MINUTES)
 
     if otp_record:
@@ -147,4 +148,7 @@ def issue_and_send_otp(
         )
 
     db.commit()
-    send_otp_email(email, otp, first_name=first_name)        
+    if purpose == "password_reset":
+        send_password_reset_otp_email(email, otp, first_name=first_name)
+    else:
+        send_otp_email(email, otp, first_name=first_name)
