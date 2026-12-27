@@ -104,7 +104,6 @@
     </footer>
 
     <!-- Auth Modal -->
-    <!-- Auth Modal -->
     <div class="modal-overlay" id="authModal" onclick="handleOverlayClick(event)">
         <div class="auth-card">
             <div class="auth-header">
@@ -142,6 +141,12 @@
                         onkeydown="handleAuthKey(event)">
                 </div>
 
+                <div id="forgotPasswordRow" class="auth-forgot-row">
+                    <button type="button" class="btn-link-muted" onclick="showForgotPasswordRequestStep()">
+                        Forgot password?
+                    </button>
+                </div>
+
                 <div class="auth-field" id="confirmPasswordField" style="display: none;">
                     <label for="authConfirmPassword">Confirm Password</label>
                     <input type="password" id="authConfirmPassword" class="auth-input" autocomplete="new-password"
@@ -175,6 +180,70 @@
                     </button>
                     <button type="button" class="btn-link-muted" onclick="backToAuthForm()">
                         Change email
+                    </button>
+                </div>
+            </form>
+
+            <!-- Step 3A: Forgot Password - Request Reset Code -->
+            <form id="forgotPasswordForm" onsubmit="submitForgotPassword(event)"
+                style="display: none; flex-direction: column; gap: 12px;">
+                <p class="otp-hint">
+                    Enter your account email and we'll send you a 6-digit code to reset your password.
+                </p>
+
+                <div class="auth-field">
+                    <label for="forgotEmailInput">Email</label>
+                    <input type="email" id="forgotEmailInput" class="auth-input" required autocomplete="email">
+                </div>
+
+                <button type="submit" class="btn-send" id="forgotSubmitBtn" style="margin-top: 4px; width: 100%;">
+                    Send Reset Code
+                </button>
+
+                <div class="otp-footer-actions" style="justify-content: center;">
+                    <button type="button" class="btn-link-muted" onclick="backToAuthForm()">
+                        Back to Sign In
+                    </button>
+                </div>
+            </form>
+
+            <!-- Step 3B: Forgot Password - Verify Code & Set New Password -->
+            <form id="resetPasswordForm" onsubmit="submitResetPassword(event)"
+                style="display: none; flex-direction: column; gap: 12px;">
+                <p class="otp-hint">
+                    Enter the 6-digit reset code sent to <strong id="resetTargetEmail"></strong> and choose a new
+                    password.
+                </p>
+
+                <div class="auth-field">
+                    <label for="resetOtpInput">Reset Code</label>
+                    <input type="text" id="resetOtpInput" class="auth-input otp-code-input" inputmode="numeric"
+                        pattern="\d{6}" maxlength="6" placeholder="000000" autocomplete="one-time-code" required>
+                </div>
+
+                <div class="auth-field">
+                    <label for="resetNewPassword">New Password</label>
+                    <input type="password" id="resetNewPassword" class="auth-input" minlength="6" maxlength="128"
+                        required autocomplete="new-password">
+                </div>
+
+                <div class="auth-field">
+                    <label for="resetConfirmPassword">Confirm New Password</label>
+                    <input type="password" id="resetConfirmPassword" class="auth-input" minlength="6" maxlength="128"
+                        required autocomplete="new-password">
+                </div>
+
+                <button type="submit" class="btn-send" id="resetSubmitBtn" style="margin-top: 4px; width: 100%;">
+                    Reset Password
+                </button>
+
+                <div class="otp-footer-actions">
+                    <button type="button" class="btn-link-muted" id="resendResetOtpBtn" onclick="handleResendResetOtp()"
+                        disabled>
+                        Resend code in 45s
+                    </button>
+                    <button type="button" class="btn-link-muted" onclick="backToAuthForm()">
+                        Back to Sign In
                     </button>
                 </div>
             </form>
