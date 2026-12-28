@@ -252,6 +252,15 @@ function handleAuthKey(e) {
   }
 }
 
+async function parseJsonSafe(res) {
+  const text = await res.text();
+  try {
+    return text ? JSON.parse(text) : {};
+  } catch {
+    return { detail: text || `Server error (${res.status})` };
+  }
+}
+
 async function submitAuth(e) {
   if (e && e.preventDefault) e.preventDefault();
 
@@ -306,7 +315,7 @@ async function submitAuth(e) {
       credentials: "include",
       body: JSON.stringify(payload),
     });
-    const data = await res.json();
+    const data = await parseJsonSafe(res);
 
     // Unverified user tried to sign in -> backend triggered OTP and returned 403
     if (res.status === 403 && isLoginMode) {
