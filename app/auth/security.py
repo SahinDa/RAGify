@@ -148,7 +148,13 @@ def issue_and_send_otp(
         )
 
     db.commit()
-    if purpose == "password_reset":
-        send_password_reset_otp_email(email, otp, first_name=first_name)
-    else:
-        send_otp_email(email, otp, first_name=first_name)
+    try:
+        if purpose == "password_reset":
+            send_password_reset_otp_email(email, otp, first_name=first_name)
+        else:
+            send_otp_email(email, otp, first_name=first_name)
+    except Exception as exc:
+        raise HTTPException(
+        status_code=status.HTTP_502_BAD_GATEWAY,
+        detail=f"Failed to send verification email: {exc}",
+        )
