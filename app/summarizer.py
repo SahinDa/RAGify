@@ -2,8 +2,9 @@ import logging
 import os
 import httpx
 import asyncio
+from typing import Optional
 from dotenv import load_dotenv
-from app.memory import conversation_memory
+from app.memory import conversation_memory, ConversationAccessError
 
 load_dotenv()
 logger = logging.getLogger(__name__)
@@ -20,7 +21,7 @@ if ENVIRONMENT == "prod":
 
 
 async def _generate_summary_prod(system_prompt: str, user_prompt: str) -> str:
-    """Generates summary using Gemini 2.0 Flash in production."""
+    """Generates summary using Gemini 3.5 Flash Lite in production."""
     response = await asyncio.to_thread(
         gemini_client.models.generate_content,
         model="gemini-3.5-flash-lite",
@@ -62,15 +63,24 @@ async def _generate_summary_dev(system_prompt: str, user_prompt: str) -> str:
         return data["choices"][0]["message"]["content"].strip()
 
 
-async def trigger_summarization_if_needed(conversation_id: str):
+async def trigger_summarization_if_needed(
+    conversation_id: str,
+    owner_id: Optional[str],
+):
     """
     Checks if there are older conversation turns that need to be condensed
     into the running summary. Runs asynchronously via FastAPI BackgroundTasks.
     """
-    pending_data = conversation_memory.get_pending_summary(conversation_id)
-    turns = pending_data["turns"]
+    try:
+        pending_data = conversation_memory.get_pending_summary(
+            conversation_id,
+            owner_id=owner_id,
+        )
+    except ConversationAccessError:
+        logger.warning(f"Blocked summarization due to owner mismatch on conversation {conversation_id}")
+        return
 
-    # Nothing to summarize if no pending older turns exist
+    turns = pending_data["turns"]
     if not turns:
         return
 
@@ -102,6 +112,7 @@ async def trigger_summarization_if_needed(conversation_id: str):
         if new_summary:
             conversation_memory.commit_summary(
                 conversation_id=conversation_id,
+                owner_id=owner_id,
                 summary=new_summary,
                 summarized_turns=count,
                 expected_version=version,
