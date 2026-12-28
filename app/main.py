@@ -21,7 +21,7 @@ from slowapi.errors import RateLimitExceeded
 from app.ingestion import parse_file, chunk_text, embed_chunks, store_chunks, compute_file_hash
 from app.retrieval import retrieve_relevant_chunks
 from app.llm import build_prompt, call_llm_stream, contextualize_query
-from app.memory import conversation_memory
+from app.memory import conversation_memory, ConversationAccessError
 from contextlib import asynccontextmanager
 from app.db.database import close_db_pool
 from app.summarizer import trigger_summarization_if_needed 
@@ -162,14 +162,18 @@ async def ask_question(
 
     logger.info(f"Question received from {current_user.email}: {question}")
 
-    context = conversation_memory.get_context(conversation_id)
+    is_public, user_id = resolve_ownership(current_user)
+    try:
+        context = conversation_memory.get_context(conversation_id, owner_id=user_id)
+    except ConversationAccessError:
+        raise HTTPException(status_code=404, detail="Conversation not found.")
+
     search_query = await contextualize_query(
         question=question,
         recent_turns=context["recent_turns"],
         summary=context["summary"]
     )
     logger.info(f"Resolved search query: '{search_query}' (Original: '{question}')")
-    is_public, user_id = resolve_ownership(current_user)
     try:
         chunks = await retrieve_relevant_chunks(
             question=search_query,
@@ -186,6 +190,7 @@ async def ask_question(
         answer = "I don't have enough information in the provided documents to answer that."
         conversation_memory.add_turn(
             conversation_id=conversation_id,
+            owner_id=user_id,
             question=question,
             answer=answer,
         )
@@ -220,11 +225,12 @@ async def ask_question(
 
     conversation_memory.add_turn(
         conversation_id=conversation_id,
+        owner_id=user_id,
         question=question,
         answer=answer,
     )
 
-    background_tasks.add_task(trigger_summarization_if_needed, conversation_id)
+    background_tasks.add_task(trigger_summarization_if_needed, conversation_id, user_id)
 
     return {
         "question": question,
@@ -247,14 +253,18 @@ async def ask_question_stream(
 
     logger.info(f"Streaming question received from {current_user.email}: {question}")
 
-    context = conversation_memory.get_context(conversation_id)
+    is_public, user_id = resolve_ownership(current_user)
+    try:
+        context = conversation_memory.get_context(conversation_id, owner_id=user_id)
+    except ConversationAccessError:
+        raise HTTPException(status_code=404, detail="Conversation not found.")
+
     search_query = await contextualize_query(
         question=question,
         recent_turns=context["recent_turns"],
         summary=context["summary"]
     )
     
-    is_public, user_id = resolve_ownership(current_user)
     try:
         chunks = await retrieve_relevant_chunks(
             question=search_query,
@@ -271,6 +281,7 @@ async def ask_question_stream(
             answer = "I don't have enough information in the provided documents to answer that."
             conversation_memory.add_turn(
                 conversation_id=conversation_id,
+                owner_id=user_id,
                 question=question,
                 answer=answer,
             )
@@ -295,10 +306,11 @@ async def ask_question_stream(
             answer = "".join(answer_parts)
             conversation_memory.add_turn(
                 conversation_id=conversation_id,
+                owner_id=user_id,
                 question=question,
                 answer=answer,
             )
-            background_tasks.add_task(trigger_summarization_if_needed, conversation_id)
+            background_tasks.add_task(trigger_summarization_if_needed, conversation_id, user_id)
         except Exception as e:
             logger.error(f"Streaming error for question '{question}': {e}")
             yield f"\n[Error: {str(e)}]"
@@ -314,7 +326,14 @@ async def get_summary(
     current_user: User = Depends(get_optional_user)
 ):
     """Returns the rolling summary and turn metadata for a given conversation."""
-    context = conversation_memory.get_context(conversation_id)
+    _, user_id = resolve_ownership(current_user)
+    
+    try:
+        context = conversation_memory.get_existing_context(conversation_id, owner_id=user_id)
+    except ConversationAccessError:
+        raise HTTPException(status_code=404, detail="Conversation not found.")
+    if context is None:
+        raise HTTPException(status_code=404, detail="Conversation not found.")
     return {
         "conversation_id": conversation_id,
         "summary": context["summary"],
