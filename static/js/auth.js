@@ -379,7 +379,7 @@ async function submitOtpVerification(e) {
       credentials: "include",
       body: JSON.stringify({ email: pendingOtpEmail, otp }),
     });
-    const data = await res.json();
+   const data = await parseJsonSafe(res); 
 
     if (!res.ok) {
       // Enforce 45s resend lock on wrong/expired OTP attempt
@@ -432,7 +432,7 @@ async function handleResendOtp() {
       credentials: "include",
       body: JSON.stringify({ email: pendingOtpEmail }),
     });
-    const data = await res.json();
+    const data = await parseJsonSafe(res);
 
     if (!res.ok) {
       throw new Error(
@@ -474,7 +474,7 @@ async function submitForgotPassword(e) {
       credentials: "include",
       body: JSON.stringify({ email }),
     });
-    const data = await res.json();
+    const data = await parseJsonSafe(res);
 
     if (!res.ok) {
       throw new Error(extractApiError(data, "Could not send reset code."));
@@ -537,7 +537,7 @@ async function submitResetPassword(e) {
         new_password: newPassword,
       }),
     });
-    const data = await res.json();
+    const data = await parseJsonSafe(res);
 
     if (!res.ok) {
       if (otpCooldownSeconds === 0) {
@@ -590,7 +590,7 @@ async function handleResendResetOtp() {
       credentials: "include",
       body: JSON.stringify({ email: pendingResetEmail }),
     });
-    const data = await res.json();
+    const data = await parseJsonSafe(res);
 
     if (!res.ok) {
       throw new Error(extractApiError(data, "Could not resend reset code."));
@@ -644,7 +644,7 @@ async function checkSession() {
       return;
     }
 
-    const data = await res.json();
+    const data = await parseJsonSafe(res);
     if (data && data.authenticated && data.user) {
       setLoggedInState(data.user);
     } else {
